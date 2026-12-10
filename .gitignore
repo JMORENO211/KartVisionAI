@@ -1,0 +1,38 @@
+
+# Python generated files
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Generated telemetry and datasets
+/logs/
+/data/**/*.csv
+
+# Temporary files and backups
+/tests_backup
+*.bak
+*.tmp
+
+# Arduino and ESP32 build artifacts
+*.bin
+*.elf
+*.hex
+*.map
+.pio/
+build/
+
+# Operating system files
+.DS_Store
+Thumbs.db
+
+# Local credentials
+.env
+.env.*
+!.env.example
