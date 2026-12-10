@@ -6,7 +6,9 @@ from datetime import datetime
 
 class TelemetryLogger:
 
-    def __init__(self):
+    def __init__(self, input_source="arduino"):
+
+        self.input_source = input_source
 
         log_dir = (
             Path(__file__).resolve().parent.parent
@@ -41,10 +43,14 @@ class TelemetryLogger:
             "steering_cmd",
             "throttle_cmd",
             "emergency_stop",
-            "connected"
+            "connected",
+            "input_source"
         ])
 
+        self.file.flush()
+
         print(f"Recording telemetry: {self.filepath}")
+        print(f"Input source: {self.input_source}")
 
     def log(
         self,
@@ -66,11 +72,14 @@ class TelemetryLogger:
             command["steering"],
             command["throttle"],
             command["emergency_stop"],
-            command["connected"]
+            command["connected"],
+            self.input_source
         ])
 
         self.file.flush()
 
     def close(self):
-        self.file.close()
-        print("Telemetry recording saved.")
+
+        if not self.file.closed:
+            self.file.close()
+            print("Telemetry recording saved.")
