@@ -1,4 +1,5 @@
 
+import argparse
 import pygame
 import serial
 import time
@@ -6,15 +7,34 @@ import re
 
 from telemetry import TelemetryLogger
 from commands import create_command
+from xbox_controller import steering_command, trigger_value
 
 
 # ==========================================
 # CONFIGURATION
 # ==========================================
 
-PORT = "COM5"
-BAUD_RATE = 115200
+parser = argparse.ArgumentParser(
+    description="KartVision AI Controller"
+)
 
+parser.add_argument(
+    "--input",
+    choices=["xbox", "arduino"],
+    default="xbox"
+)
+
+parser.add_argument(
+    "--port",
+    default="COM5"
+)
+
+args = parser.parse_args()
+
+INPUT_SOURCE = args.input
+PORT = args.port
+
+BAUD_RATE = 115200
 DEAD_ZONE = 40
 TIMEOUT = 0.5
 LOG_INTERVAL = 0.1
@@ -25,21 +45,34 @@ CENTER_Y = 512
 INVERT_X = False
 INVERT_Y = False
 
+STEERING_AXIS = 0
+LEFT_TRIGGER = 4
+RIGHT_TRIGGER = 5
+
+ARM_BUTTON = 0
+STOP_BUTTON = 1
+
 
 # ==========================================
 # INITIALIZE PYGAME
 # ==========================================
 
 pygame.init()
+pygame.joystick.init()
 
 screen = pygame.display.set_mode((900, 650))
-pygame.display.set_caption("KartVision AI - Controller")
+
+pygame.display.set_caption(
+    f"KartVision AI - {INPUT_SOURCE.upper()}"
+)
 
 clock = pygame.time.Clock()
 
 font = pygame.font.SysFont("Arial", 24)
 small_font = pygame.font.SysFont("Arial", 18)
-title_font = pygame.font.SysFont("Arial", 36, bold=True)
+title_font = pygame.font.SysFont(
+    "Arial", 36, bold=True
+)
 
 
 # ==========================================
@@ -63,11 +96,15 @@ YELLOW = (250, 204, 21)
 raw_x = CENTER_X
 raw_y = CENTER_Y
 
+x = 0
+y = 0
+
 steering = 0
 throttle = 0
 
 emergency_stop = True
 button_pressed = False
+connected = False
 
 last_received = 0
 last_log = 0
@@ -78,7 +115,11 @@ sample_count = 0
 running = True
 
 arduino = None
+xbox = None
 logger = None
+
+xbox_id = None
+previous_arm = True
 
 session_start = time.monotonic()
 
@@ -94,7 +135,7 @@ pattern = re.compile(
 
 
 # ==========================================
-# NORMALIZE JOYSTICK VALUES
+# NORMALIZE ARDUINO VALUES
 # ==========================================
 
 def normalize(value, center=512, invert=False):
@@ -149,7 +190,7 @@ def draw_text(
 
 
 # ==========================================
-# DRAW STEERING AND THROTTLE BARS
+# DRAW CONTROL BARS
 # ==========================================
 
 def draw_bar(x, y, value, color):
@@ -190,30 +231,70 @@ def draw_bar(x, y, value, color):
 
 try:
 
-    # Connect to Arduino
+    # ======================================
+    # CONNECT SELECTED CONTROLLER
+    # ======================================
 
-    print("Connecting to Arduino...")
+    if INPUT_SOURCE == "xbox":
 
-    arduino = serial.Serial(
-        PORT,
-        BAUD_RATE,
-        timeout=0
+        print("Connecting to Xbox controller...")
+
+        if pygame.joystick.get_count() == 0:
+            raise RuntimeError(
+                "No Xbox controller detected."
+            )
+
+        xbox = pygame.joystick.Joystick(0)
+
+        if (
+            xbox.get_numaxes() < 6
+            or xbox.get_numbuttons() < 2
+            or "xbox" not in xbox.get_name().lower()
+        ):
+            raise RuntimeError(
+                "Unsupported Xbox controller mapping."
+            )
+
+        xbox_id = xbox.get_instance_id()
+
+        print(f"Connected: {xbox.get_name()}")
+
+    else:
+
+        print(f"Connecting to Arduino on {PORT}...")
+
+        arduino = serial.Serial(
+            PORT,
+            BAUD_RATE,
+            timeout=0
+        )
+
+        time.sleep(2)
+
+        arduino.reset_input_buffer()
+
+        print("Arduino connected successfully.")
+
+
+    # ======================================
+    # INITIALIZE TELEMETRY
+    # ======================================
+
+    logger = TelemetryLogger(
+        input_source=INPUT_SOURCE
     )
-
-    time.sleep(2)
-
-    arduino.reset_input_buffer()
-
-    print("Arduino connected successfully.")
-
-    # Initialize telemetry recorder
-
-    logger = TelemetryLogger()
 
     session_start = time.monotonic()
 
     print("KartVision AI started.")
-    print("Center joystick and press R to activate.")
+    print(f"Input source: {INPUT_SOURCE}")
+    print("Startup state: DISARMED")
+    print("Bench mode: Vehicle disconnected.")
+
+    if INPUT_SOURCE == "xbox":
+        print("A: Arm | B: Stop")
+    else:
+        print("Center joystick and press R.")
 
 
     # ======================================
@@ -224,148 +305,238 @@ try:
 
         current_time = time.monotonic()
 
+        reset_requested = False
+        stop_requested = False
 
         # ==================================
-        # READ ARDUINO DATA
-        # ==================================
-
-        try:
-
-            if arduino.in_waiting:
-
-                buffer += arduino.read(
-                    arduino.in_waiting
-                ).decode(
-                    "utf-8",
-                    errors="ignore"
-                )
-
-            while "\n" in buffer:
-
-                line, buffer = buffer.split(
-                    "\n", 1
-                )
-
-                match = pattern.fullmatch(
-                    line.strip()
-                )
-
-                if match:
-
-                    new_x = int(match.group(1))
-                    new_y = int(match.group(2))
-
-                    # Validate incoming readings
-
-                    if not (
-                        0 <= new_x <= 1023
-                        and 0 <= new_y <= 1023
-                    ):
-
-                        emergency_stop = True
-                        last_received = 0
-                        continue
-
-                    raw_x = new_x
-                    raw_y = new_y
-
-                    button_pressed = (
-                        match.group(3) == "PRESSED"
-                    )
-
-                    last_received = time.monotonic()
-
-                    # Joystick button emergency stop
-
-                    if button_pressed:
-                        emergency_stop = True
-
-            # Prevent an unlimited serial buffer
-
-            if len(buffer) > 4096:
-                buffer = ""
-                emergency_stop = True
-                last_received = 0
-
-        except (serial.SerialException, OSError):
-
-            emergency_stop = True
-            last_received = 0
-
-
-        # ==================================
-        # CONNECTION MONITORING
-        # ==================================
-
-        connected = (
-            last_received > 0
-            and time.monotonic() - last_received
-            < TIMEOUT
-        )
-
-        if not connected:
-            emergency_stop = True
-
-
-        # ==================================
-        # NORMALIZE JOYSTICK INPUT
-        # ==================================
-
-        x = normalize(
-            raw_x,
-            CENTER_X,
-            INVERT_X
-        )
-
-        y = normalize(
-            raw_y,
-            CENTER_Y,
-            INVERT_Y
-        )
-
-
-        # ==================================
-        # KEYBOARD CONTROLS
+        # PROCESS EVENTS
         # ==================================
 
         for event in pygame.event.get():
 
             if event.type == pygame.QUIT:
 
-                emergency_stop = True
+                stop_requested = True
                 running = False
 
-            if event.type == pygame.KEYDOWN:
-
-                # Exit application
+            elif event.type == pygame.KEYDOWN:
 
                 if event.key == pygame.K_ESCAPE:
 
-                    emergency_stop = True
+                    stop_requested = True
                     running = False
 
-                # Emergency stop
+                elif event.key == pygame.K_SPACE:
 
-                if event.key == pygame.K_SPACE:
+                    stop_requested = True
 
-                    emergency_stop = True
+                elif event.key == pygame.K_r:
 
-                # Reset emergency stop
+                    reset_requested = True
 
-                if event.key == pygame.K_r:
+            elif (
+                INPUT_SOURCE == "xbox"
+                and event.type == pygame.JOYDEVICEREMOVED
+                and event.instance_id == xbox_id
+            ):
+
+                connected = False
+                stop_requested = True
+                xbox = None
+
+                print("Xbox controller disconnected.")
+
+
+        # ==================================
+        # READ XBOX CONTROLLER
+        # ==================================
+
+        if INPUT_SOURCE == "xbox":
+
+            connected = False
+
+            x = 0
+            y = 0
+
+            if xbox is not None:
+
+                try:
+
+                    raw_x = xbox.get_axis(
+                        STEERING_AXIS
+                    )
+
+                    lt = trigger_value(
+                        xbox.get_axis(LEFT_TRIGGER)
+                    )
+
+                    rt = trigger_value(
+                        xbox.get_axis(RIGHT_TRIGGER)
+                    )
+
+                    raw_y = -lt if lt > 0 else rt
+
+                    # Convert to percentages.
+                    # create_command handles final
+                    # scaling to -127 through +127.
+
+                    x = round(
+                        steering_command(raw_x)
+                        / 127 * 100
+                    )
+
+                    y = round(raw_y * 100)
+
+                    arm_pressed = bool(
+                        xbox.get_button(ARM_BUTTON)
+                    )
+
+                    button_pressed = bool(
+                        xbox.get_button(STOP_BUTTON)
+                    )
+
+                    connected = True
+
+                    if button_pressed:
+                        stop_requested = True
 
                     if (
-                        connected
-                        and x == 0
-                        and y == 0
-                        and not button_pressed
+                        arm_pressed
+                        and not previous_arm
                     ):
+                        reset_requested = True
 
-                        emergency_stop = False
+                    previous_arm = arm_pressed
+
+                    # Both triggers must be released
+                    # before the controller can arm.
+
+                    neutral = (
+                        x == 0
+                        and lt == 0
+                        and rt == 0
+                    )
+
+                except (pygame.error, OSError):
+
+                    connected = False
+                    stop_requested = True
+                    xbox = None
+
+            if not connected:
+
+                x = 0
+                y = 0
+
+                raw_x = 0
+                raw_y = 0
+
+                neutral = False
+                button_pressed = False
+                previous_arm = True
+
 
         # ==================================
-        # SAFETY LOGIC
+        # READ ARDUINO CONTROLLER
         # ==================================
+
+        else:
+
+            try:
+
+                if arduino.in_waiting:
+
+                    buffer += arduino.read(
+                        arduino.in_waiting
+                    ).decode(
+                        "utf-8",
+                        errors="ignore"
+                    )
+
+                while "\n" in buffer:
+
+                    line, buffer = buffer.split(
+                        "\n", 1
+                    )
+
+                    match = pattern.fullmatch(
+                        line.strip()
+                    )
+
+                    if match:
+
+                        new_x = int(match.group(1))
+                        new_y = int(match.group(2))
+
+                        if not (
+                            0 <= new_x <= 1023
+                            and 0 <= new_y <= 1023
+                        ):
+
+                            stop_requested = True
+                            last_received = 0
+                            continue
+
+                        raw_x = new_x
+                        raw_y = new_y
+
+                        button_pressed = (
+                            match.group(3) == "PRESSED"
+                        )
+
+                        last_received = time.monotonic()
+
+                        if button_pressed:
+                            stop_requested = True
+
+                if len(buffer) > 4096:
+
+                    buffer = ""
+                    stop_requested = True
+                    last_received = 0
+
+            except (serial.SerialException, OSError):
+
+                stop_requested = True
+                last_received = 0
+
+            connected = (
+                last_received > 0
+                and time.monotonic() - last_received
+                < TIMEOUT
+            )
+
+            x = normalize(
+                raw_x,
+                CENTER_X,
+                INVERT_X
+            )
+
+            y = normalize(
+                raw_y,
+                CENTER_Y,
+                INVERT_Y
+            )
+
+            neutral = x == 0 and y == 0
+
+
+        # ==================================
+        # SHARED SAFETY LOGIC
+        # ==================================
+
+        if (
+            stop_requested
+            or not connected
+            or button_pressed
+            or not running
+        ):
+
+            emergency_stop = True
+
+        elif reset_requested and neutral:
+
+            emergency_stop = False
 
         if emergency_stop or not connected:
 
@@ -391,7 +562,7 @@ try:
 
 
         # ==================================
-        # RECORD DRIVING TELEMETRY
+        # RECORD TELEMETRY
         # ==================================
 
         current_time = time.monotonic()
@@ -410,7 +581,6 @@ try:
             )
 
             sample_count += 1
-
             last_log = current_time
 
 
@@ -431,7 +601,7 @@ try:
 
 
         # ==================================
-        # DRAW APPLICATION BACKGROUND
+        # DASHBOARD BACKGROUND
         # ==================================
 
         screen.fill(BACKGROUND)
@@ -443,7 +613,7 @@ try:
         )
 
         draw_text(
-            "Manual Driving Controller",
+            f"Manual Controller - {INPUT_SOURCE.upper()}",
             30, 65,
             GRAY
         )
@@ -467,7 +637,7 @@ try:
 
 
         # ==================================
-        # JOYSTICK VISUALIZATION
+        # CONTROLLER VISUALIZATION
         # ==================================
 
         pygame.draw.rect(
@@ -516,7 +686,6 @@ try:
         )
 
         draw_text("FORWARD", 180, 130)
-
         draw_text("REVERSE", 180, 415)
 
 
@@ -559,17 +728,19 @@ try:
 
 
         # ==================================
-        # RAW JOYSTICK READINGS
+        # RAW INPUT DISPLAY
         # ==================================
 
         draw_text(
-            f"Raw X: {raw_x}",
-            480, 385
+            f"Raw X: {raw_x:.2f}",
+            480, 385,
+            small=True
         )
 
         draw_text(
-            f"Raw Y: {raw_y}",
-            650, 385
+            f"Raw Y: {raw_y:.2f}",
+            650, 385,
+            small=True
         )
 
 
@@ -666,11 +837,23 @@ try:
 
 
         # ==================================
-        # KEYBOARD INSTRUCTIONS
+        # CONTROL INSTRUCTIONS
         # ==================================
 
+        if INPUT_SOURCE == "xbox":
+
+            instructions = (
+                "A/R: Arm | B/SPACE: Stop | ESC: Exit"
+            )
+
+        else:
+
+            instructions = (
+                "SPACE: Stop | R: Reset | ESC: Exit"
+            )
+
         draw_text(
-            "SPACE: Stop | R: Reset | ESC: Exit",
+            instructions,
             30, 585,
             GRAY,
             small=True
@@ -721,14 +904,36 @@ finally:
     throttle = 0
     emergency_stop = True
 
-    if logger is not None:
-        logger.close()
+    try:
 
-    if arduino is not None:
-        arduino.close()
+        if logger is not None:
 
-    pygame.quit()
+            try:
+
+                final_command = create_command(
+                    0, 0, True, False
+                )
+
+                logger.log(
+                    raw_x,
+                    raw_y,
+                    0,
+                    0,
+                    final_command
+                )
+
+                sample_count += 1
+
+            finally:
+
+                logger.close()
+
+    finally:
+
+        if arduino is not None:
+            arduino.close()
+
+        pygame.quit()
 
     print("KartVision AI closed.")
     print(f"Total telemetry samples: {sample_count}")
-
