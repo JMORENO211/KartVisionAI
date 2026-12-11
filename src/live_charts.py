@@ -100,7 +100,7 @@ class LiveCharts:
                     "Timestamps must be monotonic"
                 )
 
-            if elapsed < self.sample_interval - 1e-9:
+            if elapsed == 0:
                 return False
 
         steering = self.clamp(steering)
