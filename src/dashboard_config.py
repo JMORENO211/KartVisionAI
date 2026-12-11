@@ -6,7 +6,7 @@ Phase 4E - Dashboard Configuration
 
 APP_NAME = "KartVision AI"
 APP_SUBTITLE = "Intelligent Vehicle Control System"
-VERSION = "0.4.5-dev"
+VERSION = "0.4.5"
 
 # Display configuration
 SCREEN_WIDTH = 1600
