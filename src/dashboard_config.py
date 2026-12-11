@@ -1,0 +1,72 @@
+
+"""
+KartVision AI
+Phase 4E - Dashboard Configuration
+"""
+
+APP_NAME = "KartVision AI"
+APP_SUBTITLE = "Intelligent Vehicle Control System"
+VERSION = "0.4.5"
+
+# Display configuration
+SCREEN_WIDTH = 1600
+SCREEN_HEIGHT = 900
+FPS = 60
+
+# Telemetry configuration
+TELEMETRY_HZ = 10
+CHART_HISTORY_SECONDS = 30
+CHART_MAX_SAMPLES = TELEMETRY_HZ * CHART_HISTORY_SECONDS
+
+# Layout configuration
+PADDING = 24
+PANEL_GAP = 16
+BORDER_RADIUS = 12
+
+# Background colors
+BACKGROUND = (11, 17, 27)
+PANEL = (19, 30, 44)
+PANEL_SECONDARY = (23, 33, 49)
+BORDER = (41, 53, 72)
+GRID = (51, 65, 85)
+
+# Text colors
+WHITE = (248, 250, 252)
+TEXT_PRIMARY = (226, 232, 240)
+TEXT_SECONDARY = (148, 163, 184)
+TEXT_MUTED = (100, 116, 139)
+
+# Status colors
+GREEN = (74, 222, 128)
+BLUE = (96, 165, 250)
+RED = (248, 113, 113)
+YELLOW = (251, 191, 36)
+PURPLE = (167, 139, 250)
+ORANGE = (251, 146, 60)
+
+# Status backgrounds
+SUCCESS_BACKGROUND = (18, 51, 38)
+WARNING_BACKGROUND = (55, 42, 15)
+DANGER_BACKGROUND = (60, 24, 30)
+
+# Chart colors
+STEERING_COLOR = GREEN
+THROTTLE_COLOR = BLUE
+
+# Typography
+FONT_NAME = "Arial"
+FONT_TITLE = 42
+FONT_SUBTITLE = 18
+FONT_HEADING = 22
+FONT_BODY = 18
+FONT_SMALL = 14
+FONT_METRIC = 36
+
+# Controller configuration
+MAX_PERCENT = 100
+MAX_COMMAND = 127
+
+# Operating modes
+MODE_MANUAL = "MANUAL"
+MODE_SIMULATION = "SIMULATION"
+MODE_AUTONOMOUS = "AUTONOMOUS"

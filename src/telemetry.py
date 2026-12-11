@@ -1,4 +1,19 @@
 
+"""
+KartVision AI
+Phase 4E - Telemetry Logger
+Version 0.4.5
+
+Features:
+- Unique CSV session filenames
+- Xbox and Arduino input source tracking
+- Safety-filtered command recording
+- Configurable logging directory
+- Active recording filename
+- Recording status reporting
+- Safe file closure
+"""
+
 import csv
 
 from pathlib import Path
@@ -6,6 +21,10 @@ from datetime import datetime
 
 
 class TelemetryLogger:
+
+    # ======================================
+    # INITIALIZATION
+    # ======================================
 
     def __init__(
         self,
@@ -33,6 +52,8 @@ class TelemetryLogger:
             exist_ok=True
         )
 
+        # Generate a unique session timestamp.
+
         session = datetime.now().strftime(
             "%Y%m%d_%H%M%S_%f"
         )
@@ -41,7 +62,8 @@ class TelemetryLogger:
             self.log_dir / f"driving_{session}.csv"
         )
 
-        # Prevent an existing session from being overwritten.
+        # Prevent an existing session
+        # from being overwritten.
 
         suffix = 1
 
@@ -67,7 +89,11 @@ class TelemetryLogger:
 
                 suffix += 1
 
+        # Initialize CSV writer.
+
         self.writer = csv.writer(self.file)
+
+        # Preserve the existing telemetry schema.
 
         self.writer.writerow([
             "timestamp",
@@ -91,6 +117,52 @@ class TelemetryLogger:
         print(
             f"Input source: {self.input_source}"
         )
+
+    # ======================================
+    # RECORDING FILENAME
+    # ======================================
+
+    @property
+    def filename(self):
+
+        """
+        Return the actual CSV filename
+        without its parent directory.
+        """
+
+        return self.filepath.name
+
+    # ======================================
+    # RECORDING PATH
+    # ======================================
+
+    @property
+    def recording_path(self):
+
+        """
+        Return the complete recording path
+        as a string.
+        """
+
+        return str(self.filepath)
+
+    # ======================================
+    # RECORDING STATUS
+    # ======================================
+
+    @property
+    def is_recording(self):
+
+        """
+        Return True while the telemetry
+        file remains open.
+        """
+
+        return not self.file.closed
+
+    # ======================================
+    # RECORD TELEMETRY SAMPLE
+    # ======================================
 
     def log(
         self,
@@ -119,6 +191,10 @@ class TelemetryLogger:
         ])
 
         self.file.flush()
+
+    # ======================================
+    # SAFE FILE CLOSURE
+    # ======================================
 
     def close(self):
 

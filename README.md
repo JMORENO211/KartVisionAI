@@ -1,82 +1,205 @@
 
 # KartVision AI
 
+## AI-Powered Robotic Kart Control and Telemetry Platform
+
+**Version:** 0.4.5  
+**Development phase:** Phase 4E — Enhanced Dashboard  
+**Platform:** Windows PC  
+**Developer:** Jonathan Moreno  
+**Project type:** Artificial Intelligence and Machine Learning Capstone
+
 ## Project Overview
 
-KartVision AI is an artificial intelligence capstone
-project focused on autonomous miniature vehicle
-navigation using Nintendo Mario Kart Live: Home Circuit.
+KartVision AI is a modular robotic kart research and development platform designed to explore artificial intelligence, computer vision, controller integration, hardware communication, telemetry collection, and autonomous navigation.
 
-The system combines computer vision, machine learning,
-embedded hardware, real-time telemetry, and autonomous
-vehicle control.
+The project establishes a foundation for future AI-assisted driving through controlled manual input, safety monitoring, telemetry analytics, and real-time visualization.
 
-## Hardware
+The current release focuses on the enhanced dashboard and telemetry monitoring subsystem.
 
-- Windows desktop PC
-- NVIDIA RTX 4090 24GB
-- ASUS ProArt X670E-CREATOR
+## Current Release — v0.4.5
+
+### Enhanced Dashboard and Telemetry Monitoring
+
+- 1600 × 900 Pygame dashboard.
+- Xbox and Arduino input-source visualization.
+- Real-time steering and throttle indicators.
+- Live telemetry charts.
+- Thirty-second rolling chart history.
+- Maximum capacity of 300 chart samples.
+- Session statistics and operational analytics.
+- Emergency stop and connection status indicators.
+- Telemetry recording filename and path display.
+- Deadline-based telemetry scheduling.
+- Scheduler jitter-tolerant live chart sampling.
+- Automated regression and integration verification.
+- Extended endurance verification.
+- Final acceptance report generation.
+
+## System Architecture
+
+The system is divided into input, safety, command generation, telemetry, visualization, and verification components.
+
+The dashboard operates as a visualization layer. It does not replace the application's safety controller or enforce physical hardware safety.
+
+## Development Environment
+
+### Validated Development Hardware
+
+- AMD Ryzen 7 7800X3D
+- NVIDIA GeForce RTX 4090 with 24 GB VRAM
+- 64 GB system memory
+- ASUS ProArt X670E-CREATOR motherboard
+- Windows development environment
+
+### Project Hardware
+
+- Xbox controller
 - ELEGOO Arduino UNO R3
-- Analog joystick
-- Nintendo Mario Kart Live
-- Dual ESP32 boards (planned)
+- Dual ESP32 development boards for communication experiments
+- Mario Kart Live: Home Circuit kart
 
-## Software
+Physical kart and wireless communication validation are separate from dashboard software acceptance.
 
-- Python
-- Arduino IDE
-- Visual Studio Code
+### Software Environment
+
+- Python 3.15.2
+- Pygame CE 2.5.8
+- SDL 2.32.10
 - PySerial
-- Pygame Community Edition
-- Pandas
-- NumPy
-- Matplotlib
-- OpenCV (planned)
-- PyTorch (planned)
+- psutil
+- Visual Studio Code
+- Git and GitHub
 
-## Development Roadmap
-
-- [x] Phase 1: Hardware and Python integration
-- [x] Phase 2: Graphical driving controller
-- [x] Phase 3: Telemetry and command processing
-- [ ] Phase 4: Dual ESP32 communication
-- [ ] Phase 5: Mario Kart manual driving
-- [ ] Phase 6: Live camera and computer vision
-- [ ] Phase 7: AI model training
-- [ ] Phase 8: Autonomous navigation
-- [ ] Phase 9: Performance analytics dashboard
+The RTX 4090 is intended for future AI and computer vision development. The dashboard itself does not require that GPU.
 
 ## Installation
 
-Install Python dependencies:
+Clone the repository:
 
-    python -m pip install -r requirements.txt
+```bash
+git clone https://github.com/JMORENO211/KartVisionAI.git
+cd KartVisionAI
+```
 
-## Usage
+Install dashboard and verification dependencies:
 
-Test joystick communication:
+```bash
+py -m pip install pygame-ce pyserial psutil
+```
 
-    python src/joystick_test.py
+Additional project components may have their own dependency requirements.
 
-Launch the graphical controller:
+## Dashboard Simulation
 
-    python src/controller.py
+Launch the hardware-independent dashboard simulation:
 
-Analyze recorded driving telemetry:
+```bash
+py src/dashboard_demo.py
+```
 
-    python src/analytics.py
+### Simulation Controls
 
-## Current Status
+| Key | Function |
+|---|---|
+| A | Arm simulation |
+| B or Space | Simulated emergency stop |
+| D | Disconnect or reconnect |
+| I | Switch simulated input source |
+| R | Reset simulated session |
+| Esc | Exit simulation |
 
-Phase 3 completed and tested.
+## Automated Verification
 
-The system supports manual joystick input, graphical
-visualization, software emergency stop, standardized
-vehicle commands, and CSV telemetry recording.
+Run the regression suite:
 
-Physical vehicle communication is pending.
+```bash
+py -m unittest discover -s tests -v
+```
 
-## Academic Purpose
+Run telemetry integration verification:
 
-Artificial Intelligence and Machine Learning
-Capstone Project.
+```bash
+py verify_integration.py
+```
+
+The integration verifier requires an appropriate recorded telemetry CSV.
+
+Run a short stability test:
+
+```bash
+py verify_stability.py --minutes 1
+```
+
+Run the full endurance test:
+
+```bash
+py verify_stability.py --minutes 30
+```
+
+Run final acceptance verification:
+
+```bash
+py verify_acceptance.py --stability-report PATH_TO_ENDURANCE_REPORT
+```
+
+Confirm manual visual acceptance only after completing the documented checklist.
+
+## Verified Performance
+
+The corrected enhanced dashboard completed a 30-minute windowed simulation endurance test.
+
+| Metric | Recorded Result |
+|---|---:|
+| Duration | 1,800.004 seconds |
+| Average FPS | 61.359 |
+| Target telemetry frequency | 10 Hz |
+| Measured telemetry frequency | 9.9978 Hz |
+| Expected telemetry samples | 18,000 |
+| Actual telemetry samples | 17,996 |
+| Sample attainment | 99.978% |
+| Missed samples | 4 |
+| Average rendering latency | 8.186 ms |
+| Rolling P95 rendering latency | 8.744 ms |
+| Peak sampled process memory | 49.875 MiB |
+| RSS growth after warm-up | 0.965 MiB |
+| Python allocation growth | 0.126 MiB |
+| Maximum chart samples | 300 |
+| Simulated fault transitions | 156 |
+| Unsafe simulated commands | 0 |
+| Unhandled exceptions | 0 |
+
+## Verification Summary
+
+- Automated regression baseline: 167 tests.
+- Telemetry integration verification: 22 of 22 checks passed.
+- Endurance stability verification: 14 of 14 checks passed.
+- Final dashboard acceptance: 29 of 29 checks passed.
+
+These verification categories contain overlapping evidence and should not be interpreted as independent coverage percentages.
+
+## Known Limitations
+
+- Autonomous navigation is not certified or complete.
+- Dashboard endurance tests use simulated controller input.
+- Physical kart communication requires separate verification.
+- Simulated safety results do not establish physical safety.
+- Rolling P95 latency represents the verifier's recent measurement window.
+- Peak process memory is sampled periodically.
+- Performance measurements represent the documented development environment.
+
+## Future Development
+
+- Continued wireless hardware communication verification.
+- Camera and video acquisition.
+- Computer vision processing.
+- Track and obstacle detection.
+- AI-assisted driving experimentation.
+- Autonomous navigation research.
+- Model training and evaluation.
+
+## Author
+
+Jonathan Moreno
+
+Artificial Intelligence and Machine Learning Capstone Project
