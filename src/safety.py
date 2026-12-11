@@ -1,15 +1,24 @@
 
+"""
+KartVision AI
+Phase 4E - Safety Controller
+Version 0.4.5-dev
+"""
+
+
 class SafetyController:
 
     def __init__(self):
         self.emergency_stop = True
+        self.stop_reason = "STARTUP"
 
     @property
     def armed(self):
         return not self.emergency_stop
 
-    def stop(self):
+    def stop(self, reason="EMERGENCY_STOP"):
         self.emergency_stop = True
+        self.stop_reason = reason
 
     def update(
         self,
@@ -21,19 +30,22 @@ class SafetyController:
         running=True
     ):
 
-        # Safety conditions always take priority.
-        if (
-            stop_requested
-            or not connected
-            or button_pressed
-            or not running
-        ):
-            self.stop()
+        # Shutdown always blocks movement.
+        if not running:
+            self.stop("SHUTDOWN")
 
-        # Arming requires a deliberate reset
-        # while the controller is neutral.
+        # Connection loss blocks movement.
+        elif not connected:
+            self.stop("DISCONNECTED")
+
+        # Stop requests take priority over arming.
+        elif stop_requested or button_pressed:
+            self.stop("EMERGENCY_STOP")
+
+        # Arming requires a deliberate neutral reset.
         elif reset_requested and neutral:
             self.emergency_stop = False
+            self.stop_reason = None
 
         return self.emergency_stop
 
@@ -45,7 +57,7 @@ class SafetyController:
     ):
 
         if not connected:
-            self.stop()
+            self.stop("DISCONNECTED")
 
         if self.emergency_stop:
             return 0, 0
