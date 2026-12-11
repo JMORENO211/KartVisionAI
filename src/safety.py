@@ -2,7 +2,7 @@
 """
 KartVision AI
 Phase 4E - Safety Controller
-Version 0.4.5-dev
+Version 0.4.5
 """
 
 

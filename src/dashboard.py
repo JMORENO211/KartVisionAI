@@ -2,7 +2,7 @@
 """
 KartVision AI
 Phase 4E - Enhanced Dashboard
-Version 0.4.5-dev
+Version 0.4.5
 
 Features:
 - Xbox and Arduino controller visualization

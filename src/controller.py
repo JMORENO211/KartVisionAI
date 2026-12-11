@@ -2,7 +2,7 @@
 """
 KartVision AI
 Phase 4E - Enhanced Live Dashboard
-Version 0.4.5-dev
+Version 0.4.5
 
 Features:
 - Xbox and Arduino controller support
@@ -323,7 +323,7 @@ def main():
 
         print("=" * 60)
         print("KartVision AI - Phase 4E")
-        print("Enhanced Dashboard v0.4.5-dev")
+        print("Enhanced Dashboard v0.4.5")
 
         print(
             f"Input source: {input_source}"

@@ -2,7 +2,7 @@
 """
 KartVision AI
 Phase 4E - Telemetry Logger
-Version 0.4.5-dev
+Version 0.4.5
 
 Features:
 - Unique CSV session filenames
