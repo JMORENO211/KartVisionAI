@@ -33,8 +33,6 @@ bool validAxes(int s, int t) {
 
 bool initRadio(const char *role, const uint8_t *own, const uint8_t *remote,
                esp_now_recv_cb_t callback) {
-  Serial.begin(115200);
-  delay(1500);
   Serial.printf("KartVision AI | %s | v0.3.0 BENCH ONLY\n", role);
   uint8_t mac[6];
   if (esp_read_mac(mac, ESP_MAC_WIFI_STA) != ESP_OK) {
@@ -121,9 +119,61 @@ void hostLine(const char *s) {
 }
 
 void setup() {
+
+  Serial.begin(115200);
+  delay(2000);
+
+  Serial.println();
+  Serial.println("================================");
+  Serial.println("KartVision AI - Bridge Startup");
+  Serial.println("================================");
+
+  Serial.println("[BOOT 01] Arduino runtime ready");
+
+  mode = STOP;
+  steer = 0;
+  throttle = 0;
+
+  Serial.println("[BOOT 02] Local state neutral");
+
+  Serial.println("[BOOT 03] Initializing radio");
+
+  if (!initRadio(
+        "BRIDGE",
+        bridgeMAC,
+        gatewayMAC,
+        onReceive
+      )) {
+
+    ready = false;
+
+    Serial.println("[FAIL] Radio initialization");
+    Serial.flush();
+
+    return;
+  }
+
+  Serial.println("[BOOT 04] Radio initialized");
+
+  Serial.println("[BOOT 05] Generating session ID");
+
   session = esp_random();
-  ready = initRadio("BRIDGE", bridgeMAC, gatewayMAC, onReceive);
+
+  Serial.printf(
+    "SESSION ID: %08lX\n",
+    (unsigned long)session
+  );
+
+  Serial.println("[BOOT 06] Session initialized");
+
   lastHost = millis();
+
+  ready = true;
+
+  Serial.println("[BOOT 07] Bridge initialization complete");
+  Serial.println("STATUS: BRIDGE READY (DISARMED)");
+
+  Serial.flush();
 }
 
 void loop() {
