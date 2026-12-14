@@ -36,7 +36,7 @@ def main():
 
         start_time = time.monotonic()
 
-        while time.monotonic() - start_time < 15:
+        while time.monotonic() - start_time < 300:
 
             steering, throttle = controller.update()
 

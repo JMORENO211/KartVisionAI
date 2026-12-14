@@ -326,6 +326,10 @@ class Dashboard:
 
     def draw_hardware(self, state):
 
+        # ======================================
+        # INPUT CONTROLLER STATUS
+        # ======================================
+
         xbox_selected = (
             state.input_source == "xbox"
         )
@@ -335,28 +339,136 @@ class Dashboard:
         )
 
         xbox_inactive_text = (
-            "OFFLINE"
-            if xbox_selected
-            else "STANDBY"
+            "OFFLINE" if xbox_selected else "STANDBY"
         )
 
         xbox_inactive_color = (
-            RED
-            if xbox_selected
-            else TEXT_SECONDARY
+            RED if xbox_selected else TEXT_SECONDARY
         )
 
         arduino_inactive_text = (
-            "OFFLINE"
-            if arduino_selected
-            else "STANDBY"
+            "OFFLINE" if arduino_selected else "STANDBY"
         )
 
         arduino_inactive_color = (
-            RED
-            if arduino_selected
-            else TEXT_SECONDARY
+            RED if arduino_selected else TEXT_SECONDARY
         )
+
+        # ======================================
+        # DEFAULT ESP32 DISPLAY
+        # ======================================
+
+        bridge_online = False
+        bridge_active_text = "ONLINE"
+        bridge_inactive_text = "NOT VERIFIED"
+        bridge_inactive_color = YELLOW
+
+        gateway_online = False
+        gateway_active_text = "STOPPED"
+        gateway_inactive_text = "NOT VERIFIED"
+        gateway_inactive_color = YELLOW
+
+        # ======================================
+        # LIVE ESP32 STATUS
+        # ======================================
+
+        if state.hardware_monitoring_active:
+
+            connection = (
+                state.hardware_connection_state
+            )
+
+            fresh = state.hardware_status_fresh
+
+            if connection == "FAULT":
+
+                bridge_inactive_text = "FAULT"
+                bridge_inactive_color = RED
+
+                gateway_inactive_text = "UNCONFIRMED"
+                gateway_inactive_color = YELLOW
+
+            elif not fresh:
+
+                bridge_inactive_text = "STALE"
+                gateway_inactive_text = "UNKNOWN"
+
+            elif connection == "CONNECTING":
+
+                bridge_inactive_text = "CONNECTING"
+                gateway_inactive_text = "WAITING"
+
+            elif connection == "STOPPING":
+
+                bridge_inactive_text = "STOPPING"
+                gateway_inactive_text = "UNCONFIRMED"
+
+            elif connection == "CONNECTED":
+
+                bridge_online = bool(
+                    state.bridge_connected
+                )
+
+                if bridge_online:
+
+                    if (
+                        state.hardware_rtt_display
+                        != "N/A"
+                    ):
+
+                        bridge_active_text = (
+                            state.hardware_rtt_display
+                        )
+
+                    else:
+
+                        bridge_active_text = "ONLINE"
+
+                else:
+
+                    bridge_inactive_text = "OFFLINE"
+                    bridge_inactive_color = RED
+
+                if state.hardware_remote_armed is True:
+
+                    gateway_inactive_text = (
+                        "UNEXPECTED ARM"
+                    )
+
+                    gateway_inactive_color = RED
+
+                elif not state.hardware_link_healthy:
+
+                    gateway_inactive_text = "LINK LOST"
+                    gateway_inactive_color = RED
+
+                elif (
+                    state.hardware_gateway_status
+                    == "STOPPED"
+                ):
+
+                    gateway_online = True
+                    gateway_active_text = "STOPPED"
+
+                else:
+
+                    gateway_inactive_text = (
+                        "UNCONFIRMED"
+                    )
+
+                    gateway_inactive_color = YELLOW
+
+            else:
+
+                bridge_inactive_text = "DISCONNECTED"
+                bridge_inactive_color = TEXT_SECONDARY
+
+                gateway_inactive_text = "UNKNOWN"
+                gateway_inactive_color = TEXT_SECONDARY
+
+        # ======================================
+        # HARDWARE STATUS CARDS
+        # ======================================
 
         devices = [
 
@@ -378,18 +490,18 @@ class Dashboard:
 
             (
                 "ESP32 BRIDGE",
-                state.bridge_connected,
-                "ONLINE",
-                "NOT VERIFIED",
-                YELLOW
+                bridge_online,
+                bridge_active_text,
+                bridge_inactive_text,
+                bridge_inactive_color
             ),
 
             (
                 "ESP32 GATEWAY",
-                state.gateway_connected,
-                "ONLINE",
-                "NOT VERIFIED",
-                YELLOW
+                gateway_online,
+                gateway_active_text,
+                gateway_inactive_text,
+                gateway_inactive_color
             ),
 
             (

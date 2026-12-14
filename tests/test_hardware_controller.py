@@ -372,8 +372,86 @@ class TestHardwareController(unittest.TestCase):
         )
 
         self.assertFalse(self.controller.armed)
+    def test_31_repeated_updates_do_not_flood_stop(self):
 
+        for _ in range(600):
+
+            self.controller.update()
+
+        self.transport.emergency_stop.assert_called_once()
+
+    def test_32_repeated_drive_requests_do_not_flood(self):
+
+        for _ in range(600):
+
+            result = self.controller.update(
+                steering=127,
+                throttle=127
+            )
+
+            self.assertEqual(
+                result,
+                (0, 0)
+            )
+
+        self.transport.emergency_stop.assert_called_once()
+
+        self.transport.send_drive.assert_not_called()
+
+    def test_33_safety_transition_requests_stop(self):
+
+        self.controller.update()
+
+        self.controller.update(
+            input_connected=False
+        )
+
+        self.assertEqual(
+            self.transport.emergency_stop.call_count,
+            2
+        )
+
+    def test_34_explicit_emergency_stop_prioritized(self):
+
+        self.controller.update()
+
+        self.controller.emergency_stop()
+
+        self.assertEqual(
+            self.transport.emergency_stop.call_count,
+            2
+        )
+
+    def test_35_repeated_fault_monitoring_no_flood(self):
+
+        self.status.connection_state = (
+            ConnectionState.FAULT
+        )
+
+        for _ in range(600):
+
+            self.controller.update()
+
+        self.transport.emergency_stop.assert_called_once()
+
+        self.assertFalse(
+            self.controller.armed
+        )
+
+    def test_36_shutdown_always_requests_stop(self):
+
+        self.controller.update()
+
+        self.transport.disconnect.return_value = True
+
+        self.controller.disconnect()
+
+        self.assertEqual(
+            self.transport.emergency_stop.call_count,
+            2
+        )
+
+        self.transport.disconnect.assert_called_once()
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
-    

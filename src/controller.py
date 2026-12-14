@@ -1,8 +1,8 @@
 
 """
 KartVision AI
-Phase 4E - Enhanced Live Dashboard
-Version 0.4.5
+Phase 5 - Independent Hardware Service Dashboard
+Dashboard v0.4.5 / hardware service v0.5.4
 
 Features:
 - Xbox and Arduino controller support
@@ -22,20 +22,10 @@ No physical vehicle transmission.
 
 import argparse
 import math
-import pygame
-import serial
+import multiprocessing
 import time
 import re
 
-from telemetry import TelemetryLogger
-from commands import create_command
-from xbox_controller import steering_command, trigger_value
-from safety import SafetyController
-
-from dashboard import Dashboard
-from dashboard_state import DashboardState
-from live_charts import LiveCharts
-from session_stats import SessionStats
 
 from dashboard_config import (
     SCREEN_WIDTH,
@@ -95,7 +85,11 @@ def parse_args():
         "--port",
         default="COM5"
     )
-
+    parser.add_argument(
+        "--hardware",
+        action="store_true",
+        help="Enable live ESP32 STOP-only hardware monitoring"
+    )
     return parser.parse_args()
 
 
@@ -135,6 +129,95 @@ def normalize(value, center=512, invert=False):
     return result
 
 
+def update_hardware_frame(hardware, state, safety, *, connected,
+                          reset_requested=False, stop_requested=False,
+                          button_pressed=False, running=True):
+    """Keep all UI-side outputs neutral and send only STOP-safe IPC."""
+    # Establish the local safe state before touching IPC.
+    if not running:
+        reason = "SHUTDOWN"
+    elif stop_requested or button_pressed:
+        reason = "EMERGENCY_STOP"
+    elif not connected:
+        reason = "DISCONNECTED"
+    else:
+        reason = "BENCH_ONLY"
+    safety.stop(reason)
+
+    # Intentionally omit controller axes: the independent worker may
+    # only receive STOP/heartbeat/status/shutdown operations.
+    hardware.update(
+        steering=0, throttle=0,
+        input_connected=connected,
+        reset_requested=reset_requested,
+        stop_requested=stop_requested,
+        button_pressed=button_pressed,
+        running=running,
+    )
+    status = hardware.snapshot()
+    if status.error or status.service_state.value == "FAULT":
+        reason = "HARDWARE_FAULT"
+        safety.stop(reason)
+    # A stale UI sample is unavailable, not automatically a worker fault.
+    # The service continues its STOP watchdog independently of rendering.
+    state.update_hardware(status, stop_reason=reason)
+    return 0, 0
+
+
+def print_hardware_status(label, status):
+    print(f"\n{label}")
+    print("-" * 60)
+    print(f"Service: {status.service_state.value}")
+    print(f"Connection: {status.connection_state.value}")
+    print(f"Serial connected: {status.serial_connected}")
+    print(f"Link healthy: {status.link_healthy}")
+    print(f"Confirmed stopped: {status.confirmed_stopped}")
+    print(f"Remote armed: {status.remote_armed}")
+    print(f"Status age: {status.status_age_seconds}")
+    print(f"Commands sent: {status.commands_sent}")
+    print(f"Status messages: {status.status_messages_received}")
+    print(f"Malformed messages: {status.malformed_messages}")
+    print(f"Unexpected restarts: {status.unexpected_restarts}")
+    print(f"Clean shutdown: {status.clean_shutdown}")
+    print(f"Final neutral confirmed: {status.final_neutral_confirmed}")
+    print(f"Hardware service error: {status.error}")
+
+
+def shutdown_hardware(hardware):
+    """Verify the dedicated terminal result; never treat process exit as STOP."""
+    print("\nShutting down independent ESP32 hardware service...")
+    try:
+        hardware.emergency_stop()
+        print_hardware_status("PRE-SHUTDOWN HARDWARE STATUS", hardware.snapshot())
+    except Exception as error:
+        print(f"Pre-shutdown diagnostic error: {error}")
+
+    try:
+        # Use the client's full configured shutdown budget (worker + margin).
+        confirmed = hardware.disconnect()
+        after = hardware.snapshot()
+        print_hardware_status("POST-SHUTDOWN HARDWARE STATUS", after)
+        confirmed = bool(
+            confirmed
+            and not hardware.running
+            and not hardware.last_error
+            and after.service_state.value == "STOPPED"
+            and after.connection_state.value == "DISCONNECTED"
+            and not after.serial_connected
+            and after.clean_shutdown
+            and after.final_neutral_confirmed
+            and not after.armed
+            and after.emergency_stop
+            and not after.drive_enabled
+        )
+    except Exception as error:
+        print(f"ESP32 shutdown error: {error}")
+        confirmed = False
+
+    print("ESP32 shutdown: CONFIRMED" if confirmed else "ESP32 shutdown: NOT CONFIRMED")
+    return confirmed
+
+
 # ==========================================
 # MAIN APPLICATION
 # ==========================================
@@ -143,14 +226,31 @@ def main():
 
     args = parse_args()
 
+    # Windows spawn re-imports this file in the hardware process.
+    # GUI, joystick and application imports belong exclusively in main().
+    import pygame
+    import serial
+    from telemetry import TelemetryLogger
+    from commands import create_command
+    from xbox_controller import steering_command, trigger_value
+    from safety import SafetyController
+    from dashboard import Dashboard
+    from dashboard_state import DashboardState
+    from live_charts import LiveCharts
+    from session_stats import SessionStats
+
     input_source = args.input
     port = args.port
+
+    hardware_enabled = args.hardware
 
     safety = SafetyController()
 
     arduino = None
     xbox = None
     logger = None
+    hardware = None
+    hardware_shutdown_confirmed = None
 
     state = None
 
@@ -322,7 +422,7 @@ def main():
         # ==================================
 
         print("=" * 60)
-        print("KartVision AI - Phase 4E")
+        print("KartVision AI - Phase 5" if hardware_enabled else "KartVision AI - Phase 4E")
         print("Enhanced Dashboard v0.4.5")
 
         print(
@@ -332,6 +432,24 @@ def main():
         print("Safety module: ENABLED")
         print("Startup state: DISARMED")
         print("Bench mode: Vehicle disconnected")
+        print(
+            "Hardware monitoring: "
+            + (
+                "ENABLED - INDEPENDENT PROCESS - STOP ONLY"
+                if hardware_enabled
+                else "DISABLED"
+            )
+        )
+
+        if hardware_enabled:
+
+            print(
+                "Hardware arming: DISABLED"
+            )
+
+            print(
+                "Physical vehicle control: DISABLED"
+            )
 
         print(
             f"Dashboard: {SCREEN_WIDTH} x {SCREEN_HEIGHT}"
@@ -361,15 +479,28 @@ def main():
 
         if input_source == "xbox":
 
-            print("A or R: Arm")
+            print("A or R: Arming blocked (bench only)" if hardware_enabled else "A or R: Arm")
             print("B or SPACE: Emergency stop")
 
         else:
 
-            print("Center joystick and press R.")
+            print("R: Arming blocked (bench only)" if hardware_enabled else "Center joystick and press R.")
             print("Joystick button or SPACE: Stop")
 
         print("ESC: Exit")
+
+        # Start the service only after input, telemetry and GUI setup.
+        # Do not wait for READY on the rendering thread; status is polled
+        # non-blockingly in the normal frame loop.
+        if hardware_enabled:
+            from hardware_service_client import HardwareServiceClient
+
+            print("Initializing independent ESP32 hardware service (spawn)...")
+            print("STOP ONLY - keep physical kart and actuators disconnected.")
+            safety.stop("BENCH_ONLY")
+            hardware = HardwareServiceClient()
+            hardware.start()
+            state.update_hardware(hardware.snapshot())
 
         # ==================================
         # MAIN LOOP
@@ -672,26 +803,42 @@ def main():
                     button_pressed = False
 
             # ==============================
-            # SHARED SAFETY CONTROLLER
+            # HARDWARE AND SOFTWARE SAFETY
             # ==============================
 
-            safety.update(
-                connected=connected,
-                neutral=neutral,
-                reset_requested=reset_requested,
-                stop_requested=stop_requested,
-                button_pressed=button_pressed,
-                running=running
-            )
+            if hardware_enabled:
 
-            steering, throttle = safety.filter_commands(
-                steering=x,
-                throttle=y,
-                connected=connected
-            )
+                steering, throttle = update_hardware_frame(
+                    hardware, state, safety,
+                    connected=connected,
+                    reset_requested=reset_requested,
+                    stop_requested=stop_requested,
+                    button_pressed=button_pressed,
+                    running=running,
+                )
+
+            else:
+
+                # Preserve existing simulation behavior.
+
+                safety.update(
+                    connected=connected,
+                    neutral=neutral,
+                    reset_requested=reset_requested,
+                    stop_requested=stop_requested,
+                    button_pressed=button_pressed,
+                    running=running
+                )
+
+                steering, throttle = (
+                    safety.filter_commands(
+                        steering=x,
+                        throttle=y,
+                        connected=connected
+                    )
+                )
 
             emergency_stop = safety.emergency_stop
-
             # ==============================
             # GENERATE VEHICLE COMMAND
             # ==============================
@@ -883,6 +1030,14 @@ def main():
     finally:
 
         safety.stop("SHUTDOWN")
+        # The independent worker owns the serial transport. Always request
+        # shutdown through the client, even if a diagnostic snapshot fails.
+        if hardware is not None:
+            try:
+                hardware_shutdown_confirmed = shutdown_hardware(hardware)
+            finally:
+                if state is not None:
+                    state.clear_hardware()
 
         try:
 
@@ -961,6 +1116,10 @@ def main():
 
         print("=" * 60)
 
+    # A completed hardware-mode session must not silently succeed if the
+    # worker failed to provide a verified final neutral result.
+    return 1 if hardware_enabled and not hardware_shutdown_confirmed else 0
+
 
 # ==========================================
 # APPLICATION ENTRY POINT
@@ -968,4 +1127,5 @@ def main():
 
 if __name__ == "__main__":
 
-    main()
+    multiprocessing.freeze_support()
+    raise SystemExit(main())

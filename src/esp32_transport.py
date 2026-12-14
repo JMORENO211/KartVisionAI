@@ -529,15 +529,31 @@ class ESP32Transport:
 
     def _read_serial(self):
 
+        # Measure USB serial buffer inspection.
+
+        waiting_start = self._clock()
+
+        waiting = self._serial.in_waiting
+
+        waiting_duration = (
+            self._clock() - waiting_start
+        )
+
+        if waiting_duration >= 0.050:
+
+            print(
+                "[SERIAL TIMING] "
+                f"in_waiting: "
+                f"{waiting_duration * 1000:.1f} ms"
+            )
+
         count = max(
             1,
             min(
-                self._serial.in_waiting,
+                waiting,
                 MAX_RECEIVE_BUFFER_BYTES,
             ),
         )
-
-        # Leave room for the previously buffered fragment.
 
         available = (
             MAX_RECEIVE_BUFFER_BYTES
@@ -552,19 +568,68 @@ class ESP32Transport:
                 "Serial receive buffer full"
             )
 
+        # Measure the actual PySerial read operation.
+
+        read_start = self._clock()
+
         data = self._serial.read(count)
+
+        read_duration = (
+            self._clock() - read_start
+        )
+
+        if read_duration >= 0.050:
+
+            print(
+                "[SERIAL TIMING] "
+                f"read(): {read_duration * 1000:.1f} ms | "
+                f"Requested: {count} | "
+                f"Received: {len(data)}"
+            )
 
         if not data:
 
             return
 
+        # Measure serial frame parsing.
+
+        parse_start = self._clock()
+
         frames = self._frame_buffer.feed(data)
+
+        parse_duration = (
+            self._clock() - parse_start
+        )
+
+        if parse_duration >= 0.050:
+
+            print(
+                "[SERIAL TIMING] "
+                f"Frame parsing: "
+                f"{parse_duration * 1000:.1f} ms"
+            )
+
+        # Process complete serial frames.
 
         for frame in frames:
 
             if is_status_message(frame):
 
+                status_start = self._clock()
+
                 self._process_status(frame)
+
+                status_duration = (
+                    self._clock() - status_start
+                )
+
+                if status_duration >= 0.050:
+
+                    print(
+                        "[SERIAL TIMING] "
+                        f"Status processing: "
+                        f"{status_duration * 1000:.1f} ms"
+                    )
 
             elif self._is_restart_message(frame):
 
@@ -658,11 +723,66 @@ class ESP32Transport:
 
                 if not self._healthy_status(now):
 
+                    detail = (
+                        self._hardware_health_failure(now)
+                    )
+
                     raise TransportError(
                         "Hardware status stale, "
                         "unhealthy or not neutral"
+                        f" | Detail: {detail}"
                     )
+    def _hardware_health_failure(self, now):
 
+        status = self._latest_status
+        progress = self._last_ack_progress_at
+
+        if status is None:
+            return "NO_HARDWARE_STATUS"
+
+        if progress is None:
+            return "NO_ACK_PROGRESS"
+
+        timeout = self.config.status_freshness_timeout
+        age = status.age_seconds(now)
+
+        if not status.link:
+            return "ESP_NOW_LINK_LOST"
+
+        if not status.reported_stopped:
+            return (
+                "GATEWAY_NOT_STOPPED | "
+                f"Mode={status.mode} | "
+                f"Remote armed={status.remote_armed} | "
+                f"Steering={status.steering} | "
+                f"Throttle={status.throttle}"
+            )
+
+        if status.acked <= 0:
+            return "NO_ACKNOWLEDGED_PACKETS"
+
+        if age >= timeout:
+            return (
+                "STATUS_STALE | "
+                f"Age={age * 1000:.1f} ms | "
+                f"Sent={status.sent} | "
+                f"Acked={status.acked} | "
+                f"Lost={status.lost}"
+            )
+
+        ack_age = now - progress
+
+        if ack_age >= timeout:
+            return (
+                "ACK_PROGRESS_STALE | "
+                f"ACK age={ack_age * 1000:.1f} ms | "
+                f"Status age={age * 1000:.1f} ms | "
+                f"Sent={status.sent} | "
+                f"Acked={status.acked} | "
+                f"Lost={status.lost}"
+            )
+
+        return "UNKNOWN_HARDWARE_HEALTH_FAILURE"
     # --------------------------------------------------------
     # BACKGROUND WORKER
     # --------------------------------------------------------
@@ -673,13 +793,9 @@ class ESP32Transport:
 
             self._serial = self._open_serial()
 
-            # Discard data that may have been buffered
-            # before this transport session started.
-
             self._serial.reset_input_buffer()
 
             with self._lock:
-
                 self._serial_connected = True
 
             startup_deadline = (
@@ -688,10 +804,25 @@ class ESP32Transport:
             )
 
             next_stop = self._clock()
+            previous_iteration = self._clock()
 
             while not self._shutdown_event.is_set():
 
                 now = self._clock()
+
+                # Detect background worker scheduling delays.
+
+                loop_gap = now - previous_iteration
+                previous_iteration = now
+
+                if loop_gap >= 0.100:
+
+                    print(
+                        "[TRANSPORT TIMING] "
+                        f"Worker gap: {loop_gap * 1000:.1f} ms"
+                    )
+
+                # Monitor STOP transmission duration.
 
                 if (
                     self._stop_requested.is_set()
@@ -700,21 +831,50 @@ class ESP32Transport:
 
                     self._stop_requested.clear()
 
+                    write_start = self._clock()
+
                     self._write_stop()
+
+                    write_duration = (
+                        self._clock() - write_start
+                    )
+
+                    if write_duration >= 0.050:
+
+                        print(
+                            "[TRANSPORT TIMING] "
+                            f"STOP write: "
+                            f"{write_duration * 1000:.1f} ms"
+                        )
 
                     next_stop = (
                         now
                         + self.config.keepalive_interval
                     )
 
+                # Monitor serial reception duration.
+
+                read_start = self._clock()
+
                 self._read_serial()
+
+                read_duration = (
+                    self._clock() - read_start
+                )
+
+                if read_duration >= 0.050:
+
+                    print(
+                        "[TRANSPORT TIMING] "
+                        f"Serial read: "
+                        f"{read_duration * 1000:.1f} ms"
+                    )
+
+                # Existing hardware safety validation.
 
                 self._check_connection(
                     startup_deadline
                 )
-
-                # Yield CPU time if the serial backend
-                # returns immediately.
 
                 self._shutdown_event.wait(0.001)
 

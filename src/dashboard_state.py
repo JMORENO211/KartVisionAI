@@ -20,6 +20,8 @@ Safety enforcement remains in safety.py.
 
 from dataclasses import dataclass, field
 from time import monotonic
+from math import isfinite
+from hardware_service_protocol import HardwareServiceStatus, ServiceState
 
 from dashboard_config import (
     MODE_MANUAL,
@@ -54,6 +56,31 @@ class DashboardState:
     gateway_connected: bool = False
     vehicle_connected: bool = False
     vision_active: bool = False
+     # ======================================
+    # LIVE ESP32 HARDWARE STATUS
+    # ======================================
+
+    hardware_monitoring_active: bool = False
+
+    hardware_connection_state: str = "DISCONNECTED"
+
+    hardware_link_healthy: bool = False
+
+    hardware_confirmed_stopped: bool = False
+
+    hardware_remote_armed: bool | None = None
+
+    hardware_rtt_ms: int | None = None
+
+    hardware_error: str | None = None
+
+    hardware_stop_reason: str | None = None
+
+    hardware_bench_only: bool = True
+
+    hardware_drive_enabled: bool = False
+
+    hardware_updated_at: float | None = None
 
     # ======================================
     # SAFETY INFORMATION
@@ -421,3 +448,185 @@ class DashboardState:
         self.telemetry_hz = 0.0
 
         self.clear_telemetry_file()
+
+        # ======================================
+    # HARDWARE STATUS PROPERTIES
+    # ======================================
+
+    @property
+    def hardware_status_fresh(self):
+
+        if self.hardware_updated_at is None:
+            return False
+
+        age = monotonic() - self.hardware_updated_at
+
+        return 0 <= age <= 0.350
+
+    @property
+    def hardware_link_status(self):
+
+        if not self.hardware_monitoring_active:
+            return "NOT MONITORED"
+
+        if not self.hardware_status_fresh:
+            return "STALE"
+
+        if self.hardware_link_healthy:
+            return "HEALTHY"
+
+        return "UNAVAILABLE"
+
+    @property
+    def hardware_gateway_status(self):
+
+        if (
+            not self.hardware_monitoring_active
+            or not self.hardware_status_fresh
+        ):
+            return "UNKNOWN"
+
+        if self.hardware_remote_armed is True:
+            return "ARMED"
+
+        if (
+            self.hardware_link_healthy
+            and self.hardware_confirmed_stopped
+            and self.hardware_remote_armed is False
+        ):
+            return "STOPPED"
+
+        return "UNKNOWN"
+
+    @property
+    def hardware_rtt_display(self):
+
+        if (
+            not self.hardware_status_fresh
+            or not self.hardware_link_healthy
+            or self.hardware_rtt_ms is None
+        ):
+            return "N/A"
+
+        return f"{self.hardware_rtt_ms} ms"
+
+    @property
+    def hardware_operating_mode(self):
+
+        if self.hardware_bench_only:
+            return "BENCH ONLY"
+
+        return "UNKNOWN"
+
+    # ======================================
+    # UPDATE LIVE HARDWARE STATUS
+    # ======================================
+
+    def update_hardware(self, snapshot, *, stop_reason=None):
+
+        self.hardware_monitoring_active = True
+
+        connection = snapshot.connection_state
+        self.hardware_connection_state = getattr(connection, "value", connection)
+
+        self.bridge_connected = bool(
+            snapshot.connected
+        )
+
+        self.hardware_link_healthy = bool(
+            snapshot.link_healthy
+            and snapshot.connected
+        )
+
+        self.gateway_connected = (
+            self.hardware_link_healthy
+        )
+
+        self.hardware_confirmed_stopped = bool(
+            snapshot.confirmed_stopped
+            and self.hardware_link_healthy
+            and snapshot.remote_armed is False
+        )
+
+        self.hardware_remote_armed = (
+            snapshot.remote_armed
+            if snapshot.connected
+            else None
+        )
+
+        self.hardware_rtt_ms = (
+            snapshot.rtt_ms
+            if self.hardware_link_healthy
+            else None
+        )
+
+        self.hardware_error = snapshot.error
+
+        self.hardware_stop_reason = (
+            stop_reason if stop_reason is not None
+            else getattr(snapshot, "stop_reason", "BENCH_ONLY")
+        )
+
+        self.hardware_bench_only = bool(
+            snapshot.bench_only
+        )
+
+        # Preserve this phase's STOP-only restriction.
+        self.hardware_drive_enabled = False
+
+        # ESP32 gateway connectivity does not prove
+        # physical vehicle connectivity.
+        self.vehicle_connected = False
+
+        now = monotonic()
+        if isinstance(snapshot, HardwareServiceStatus):
+            # The IPC client already includes transport and queue age.
+            # Repainting a cached snapshot must not refresh its timestamp.
+            age = snapshot.status_age_seconds
+            if (snapshot.service_state == ServiceState.STARTING
+                    and self.hardware_connection_state in ("DISCONNECTED", "CONNECTING")
+                    and age is None):
+                self.hardware_connection_state = "CONNECTING"
+                self.hardware_updated_at = now
+                fresh = False  # startup indicator only; no confirmed hardware
+            else:
+                valid_age = age is not None and isfinite(age) and age >= 0
+                self.hardware_updated_at = now - age if valid_age else None
+                fresh = valid_age and age < 0.350
+            if not fresh or snapshot.service_state != ServiceState.RUNNING:
+                self.hardware_link_healthy = False
+                self.gateway_connected = False
+                self.hardware_confirmed_stopped = False
+                self.hardware_remote_armed = None
+                self.hardware_rtt_ms = None
+                if not fresh:
+                    self.bridge_connected = False
+        else:
+            # Preserve the legacy controller snapshot interface used by
+            # existing dashboard tests and simulation tools.
+            self.hardware_updated_at = now
+
+    # ======================================
+    # CLEAR LIVE HARDWARE STATUS
+    # ======================================
+
+    def clear_hardware(self):
+
+        self.hardware_monitoring_active = False
+        self.hardware_connection_state = "DISCONNECTED"
+
+        self.bridge_connected = False
+        self.gateway_connected = False
+        self.vehicle_connected = False
+
+        self.hardware_link_healthy = False
+        self.hardware_confirmed_stopped = False
+        self.hardware_remote_armed = None
+        self.hardware_rtt_ms = None
+        self.hardware_error = None
+        self.hardware_stop_reason = None
+
+        self.hardware_bench_only = True
+        self.hardware_drive_enabled = False
+
+        self.hardware_updated_at = None
